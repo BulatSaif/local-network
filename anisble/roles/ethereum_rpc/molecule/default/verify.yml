@@ -11,7 +11,7 @@
 
     - name: Fetch current block number via JSON-RPC API
       ansible.builtin.uri:
-        url: http://localhost:8545
+        url: http://localhost:8549
         method: POST
         body_format: json
         headers:
