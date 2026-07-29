@@ -8,29 +8,8 @@ services:
       EL_AND_CL_MNEMONIC: "test test test test test test test test test test test junk"
 #      # Fast local testnet
       SLOT_DURATION_IN_SECONDS: "6"
-#      SLOT_DURATION_MS: "6000"
-      # Start genesis approximately 60 seconds after generation.
+      # Start genesis approximately 30 seconds after generation.
       GENESIS_DELAY: "30"
-#      # Execute Merge from genesis.
-#      TERMINAL_TOTAL_DIFFICULTY: "0"
-#      # Genesis execution parameters
-#      GENESIS_GASLIMIT: "60000000"
-#      GENESIS_DIFFICULTY: "0"
-#      # Consensus forks active from genesis
-#      ALTAIR_FORK_EPOCH: "0"
-#      BELLATRIX_FORK_EPOCH: "0"
-#      CAPELLA_FORK_EPOCH: "0"
-#      DENEB_FORK_EPOCH: "0"
-#      # Do not activate future forks.
-#      ELECTRA_FORK_EPOCH: "18446744073709551615"
-#      FULU_FORK_EPOCH: "18446744073709551615"
-#      GLOAS_FORK_EPOCH: "18446744073709551615"
-#      HEZE_FORK_EPOCH: "18446744073709551615"
-#      EIP7441_FORK_EPOCH: "18446744073709551615"
-#      EIP7928_FORK_EPOCH: "18446744073709551615"
-#      # No real deposit contract is needed for this local network.
-#      DEPOSIT_CONTRACT_ADDRESS: "0x0000000000000000000000000000000000000000"
-#      DEPOSIT_CONTRACT_BLOCK: "0"
     volumes:
       - ./data:/data
     entrypoint:
@@ -38,6 +17,10 @@ services:
       - -c
       - |
         set -e
+        if [ -f "/data/metadata/genesis.json" ]; then
+            echo "Testnet genesis already exists."
+            exit 0
+        fi
         echo "=========================================="
         echo "Generating local Ethereum testnet"
         echo "=========================================="
@@ -168,12 +151,9 @@ services:
     volumes:
       - ./data/metadata:/testnet-dir:ro
       - ./data/validator-keys:/validator-keys
-#      - lighthouse-validator-data:/root/.lighthouse
     command:
       - lighthouse
       - validator_client
-#      - --datadir
-#      - /root/.lighthouse
       - --testnet-dir
       - /testnet-dir
       - --validators-dir
@@ -263,11 +243,9 @@ services:
       - --disable-peer-scoring
       - --libp2p-addresses
       - /dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh
-      # Metrics
       - --metrics
 volumes:
   reth-node-data:
   reth-archive-data:
   lighthouse-node-data:
-  lighthouse-validator-data:
   lighthouse-archive-data:
