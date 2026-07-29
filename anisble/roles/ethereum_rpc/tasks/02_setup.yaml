@@ -1,0 +1,37 @@
+
+- name: Create docker network
+  community.docker.docker_network:
+    name: "{{ ethereum_rpc_docker_network_name }}"
+
+- name: "Deploying execution client reth"
+  ansible.builtin.include_role:
+    name: ethpandaops.general.reth
+  vars:
+    reth_announced_ip: "{{ ethereum_rpc_announced_ip }}"
+    reth_container_image: "{{ ethereum_rpc_el_container_image }}"
+    reth_container_command_extra_args: "{{ ethereum_rpc_el_command_extra_args }}"
+    reth_ports_p2p: "{{ ethereum_rpc_el_ports_p2p_tcp }}"
+    reth_ports_http_rpc: "{{ ethereum_rpc_el_ports_http_rpc }}"
+    reth_ports_ws_rpc: "{{ ethereum_rpc_el_ports_ws_rpc }}"
+    reth_ports_engine: "{{ ethereum_rpc_el_ports_engine }}"
+    reth_container_networks: "{{ ethereum_rpc_docker_networks }}"
+    reth_container_pull: "{{ ethereum_rpc_images_always_pull }}"
+
+- name: "Deploying consensus client lighthouse"
+  ansible.builtin.include_role:
+    name: ethpandaops.general.lighthouse
+  vars:
+    lighthouse_announced_ip: "{{ ethereum_rpc_announced_ip }}"
+    lighthouse_container_image: "{{ ethereum_rpc_cl_container_image }}"
+    lighthouse_container_command_extra_args: "{{  ethereum_rpc_cl_command_extra_args }}"
+    lighthouse_ports_p2p_tcp: "{{ ethereum_rpc_cl_ports_p2p_tcp }}"
+    lighthouse_ports_p2p_udp: "{{ ethereum_rpc_cl_ports_p2p_udp }}"
+    lighthouse_ports_http_beacon: "{{ ethereum_rpc_cl_ports_http_beacon }}"
+    lighthouse_ports_metrics: "{{ ethereum_rpc_cl_ports_metrics }}"
+    lighthouse_ports_quic: "{{ ethereum_rpc_cl_ports_quic }}"
+    lighthouse_container_networks: "{{ ethereum_rpc_docker_networks }}"
+    lighthouse_container_pull: "{{ ethereum_rpc_images_always_pull }}"
+    lighthouse_execution_engine_endpoint: "{{ ethereum_rpc_el_engine_endpoint }}"
+    lighthouse_beacon_endpoint: "{{ ethereum_rpc_cl_beacon_endpoint }}"
+    lighthouse_validator_container_networks: "{{ ethereum_rpc_validator_docker_networks }}"
+    lighthouse_checkpoint_sync_enabled: "{{ ethereum_rpc_cl_checkpoint_sync_enabled }}"

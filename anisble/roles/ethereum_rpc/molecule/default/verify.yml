@@ -1,0 +1,35 @@
+---
+# This is an example playbook to execute Ansible tests.
+
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Wait for 30 seconds before starting verification
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Fetch current block number via JSON-RPC API
+      ansible.builtin.uri:
+        url: http://localhost:8545
+        method: POST
+        body_format: json
+        headers:
+          Content-Type: application/json
+        body:
+          jsonrpc: "2.0"
+          method: eth_blockNumber
+          params: []
+          id: 1
+      register: rpc_result
+
+    - name: Print the API response for debugging
+      ansible.builtin.debug:
+        var: rpc_result.json
+
+    - name: Assert that the hex block number is not 0
+      ansible.builtin.assert:
+        that:
+          - (rpc_result.json.result | int(base=16)) != 0
+        fail_msg: "Validation Failed: The current Ethereum block number is 0!"
+        success_msg: "Validation Passed: The current block is {{ rpc_result.json.result | int(base=16) }} (Hex: {{ rpc_result.json.result }})."

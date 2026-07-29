@@ -1,0 +1,40 @@
+---
+- name: Converge
+  hosts: all
+  tasks:
+#    - name: Print all variables visible to this host
+#      ansible.builtin.debug:
+#        msg: "path {{ playbook_dir }}/../../../../../docker-compose.yml"
+#       # var: vars
+
+
+    - name: "Include ethereum_rpc"
+      include_role:
+        name: "ethereum_rpc"
+      vars:
+        ethereum_rpc_announced_ip: "{{ ansible_default_ipv4.address }}"
+        ethereum_rpc_docker_network_name: "testnet_default"
+        # replace ports to not conflict with docker-compose network
+        ethereum_rpc_el_ports_http_rpc: 8549
+        ethereum_rpc_el_ports_ws_rpc: 8550
+        ethereum_rpc_el_ports_p2p_tcp: 30304
+        reth_container_volumes:
+          - "{{ reth_datadir }}:/data"
+          - "{{ reth_auth_jwt_path }}:/execution-auth.jwt:ro"
+          - "/opt/testnet/data/metadata/genesis.json:/genesis.json:ro"
+        ethereum_rpc_el_command_extra_args:
+          - "--chain=/genesis.json"
+          - "--bootnodes"
+          - "enode://5bcbe80d40a17d1a3eef1b0c432657bdd4f8a191130786c81c8beeca53a87eed7af9ee7e3299d417f084c7a0826275ed150b7c02c435c61dc9282d38269be155@el-node:30303"
+        ethereum_rpc_cl_ports_http_beacon: 5053
+        ethereum_rpc_cl_ports_p2p_tcp: 9002
+        ethereum_rpc_cl_ports_p2p_udp: 9002
+        lighthouse_container_volumes:
+          - "{{ lighthouse_datadir }}:/data"
+          - "{{ lighthouse_auth_jwt_path }}:/execution-auth.jwt:ro"
+          - "/opt/testnet/data/metadata:/testnet-dir"
+        ethereum_rpc_cl_command_extra_args:
+          - "--testnet-dir=/testnet-dir"
+          - "--libp2p-addresses"
+          - "/dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh"
+

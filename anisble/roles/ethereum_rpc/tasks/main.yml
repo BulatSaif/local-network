@@ -1,0 +1,7 @@
+---
+- name: Validate inputs
+  ansible.builtin.import_tasks: 01_validations.yaml
+
+- name: Setup rpc node
+  ansible.builtin.import_tasks: 02_setup.yaml
+  tags: [ethereum_rpc_setup]

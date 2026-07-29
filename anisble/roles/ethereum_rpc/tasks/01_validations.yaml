@@ -1,0 +1,12 @@
+- name: Check if Docker binary exists in system PATH
+  ansible.builtin.command: which docker
+  register: docker_check
+  changed_when: false
+  failed_when: false
+
+- name: Validate Docker availability
+  ansible.builtin.assert:
+    that:
+      - docker_check.rc == 0
+    success_msg: "Docker is installed and available in the system PATH."
+    fail_msg: "Docker is missing on {{ inventory_hostname }}. Please install Docker before proceeding."
