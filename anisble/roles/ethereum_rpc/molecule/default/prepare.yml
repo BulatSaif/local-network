@@ -6,12 +6,6 @@
     - name: Install python
       ansible.builtin.raw: apk update && apk add python3 py-requests py3-docker-py
       changed_when: false
-    - name: Install required packages
-      ansible.builtin.package:
-        name:
-          - nano # remove
-        update_cache: false
-      changed_when: false
 
     # start local network form compose file form root of this project
     - name: Create /opt/testnet dir

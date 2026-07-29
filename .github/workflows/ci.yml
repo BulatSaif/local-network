@@ -22,7 +22,17 @@ jobs:
           python-version: '3.13'  # Can't go to 3.14+ until Ansible 13.x
 
       - name: Install test dependencies.
-        run: pip3 install ansible ansible-lint molecule molecule-plugins[docker] docker
+        run: |
+          pip3 install ansible ansible-lint molecule molecule-plugins[docker] docker
+          ansible-galaxy install -r requirements.yaml --force
+        working-directory: "${{ github.repository }}/anisble/"
+
+      - name: Print versions
+        run: |
+          set -e
+          ansible --version
+          molecule --version
+          ansible-lint --version
 
       - name: Run ansible lint
         run: ansible-lint  --exclude galaxy.yml

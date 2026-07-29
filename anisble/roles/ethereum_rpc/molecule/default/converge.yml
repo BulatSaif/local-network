@@ -2,8 +2,8 @@
 - name: Converge
   hosts: all
   tasks:
-    - name: "Include ethereum_rpc" # noqa: fqcn[action-core]
-      include_role:
+    - name: "Include ethereum_rpc"
+      ansible.builtin.include_role:
         name: "ethereum_rpc"
       vars: # noqa: var-naming[no-role-prefix]
         ethereum_rpc_announced_ip: "{{ ansible_default_ipv4.address }}"
