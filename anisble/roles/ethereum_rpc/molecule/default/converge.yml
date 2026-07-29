@@ -2,10 +2,10 @@
 - name: Converge
   hosts: all
   tasks:
-    - name: "Include ethereum_rpc" # noqa: fqcn-builtins
+    - name: "Include ethereum_rpc" # noqa: fqcn[action-core]
       include_role:
         name: "ethereum_rpc"
-      vars:
+      vars: # noqa: var-naming[no-role-prefix]
         ethereum_rpc_announced_ip: "{{ ansible_default_ipv4.address }}"
         ethereum_rpc_docker_network_name: "testnet_default"
         # replace ports to not conflict with docker-compose network

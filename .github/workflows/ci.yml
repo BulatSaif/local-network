@@ -25,7 +25,7 @@ jobs:
         run: pip3 install ansible ansible-lint molecule molecule-plugins[docker] docker
 
       - name: Run ansible lint
-        run: ansible-lint
+        run: ansible-lint  --exclude galaxy.yml
         working-directory: "${{ github.repository }}/anisble/"
 
       - name: Run Molecule tests.

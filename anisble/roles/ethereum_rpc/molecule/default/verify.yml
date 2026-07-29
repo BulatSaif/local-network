@@ -21,15 +21,16 @@
           method: eth_blockNumber
           params: []
           id: 1
-      register: rpc_result
+      register: ethereum_rpc_result
 
     - name: Print the API response for debugging
       ansible.builtin.debug:
-        var: rpc_result.json
+        var: ethereum_rpc_result.json
 
     - name: Assert that the hex block number is not 0
       ansible.builtin.assert:
         that:
-          - (rpc_result.json.result | int(base=16)) != 0
+          - (ethereum_rpc_result.json.result | int(base=16)) != 0
         fail_msg: "Validation Failed: The current Ethereum block number is 0!"
-        success_msg: "Validation Passed: The current block is {{ rpc_result.json.result | int(base=16) }} (Hex: {{ rpc_result.json.result }})."
+        success_msg: "Validation Passed: The current block is {{ ethereum_rpc_result.json.result | int(base=16) }}
+        (Hex: {{ ethereum_rpc_result.json.result }})."
