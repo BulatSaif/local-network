@@ -1,0 +1,273 @@
+services:
+  init-network:
+    image: ethpandaops/ethereum-genesis-generator:6.1.3
+    environment:
+      PRESET_BASE: minimal
+      CHAIN_ID: "12345"
+      NUMBER_OF_VALIDATORS: "64"
+      EL_AND_CL_MNEMONIC: "test test test test test test test test test test test junk"
+#      # Fast local testnet
+      SLOT_DURATION_IN_SECONDS: "6"
+#      SLOT_DURATION_MS: "6000"
+      # Start genesis approximately 60 seconds after generation.
+      GENESIS_DELAY: "30"
+#      # Execute Merge from genesis.
+#      TERMINAL_TOTAL_DIFFICULTY: "0"
+#      # Genesis execution parameters
+#      GENESIS_GASLIMIT: "60000000"
+#      GENESIS_DIFFICULTY: "0"
+#      # Consensus forks active from genesis
+#      ALTAIR_FORK_EPOCH: "0"
+#      BELLATRIX_FORK_EPOCH: "0"
+#      CAPELLA_FORK_EPOCH: "0"
+#      DENEB_FORK_EPOCH: "0"
+#      # Do not activate future forks.
+#      ELECTRA_FORK_EPOCH: "18446744073709551615"
+#      FULU_FORK_EPOCH: "18446744073709551615"
+#      GLOAS_FORK_EPOCH: "18446744073709551615"
+#      HEZE_FORK_EPOCH: "18446744073709551615"
+#      EIP7441_FORK_EPOCH: "18446744073709551615"
+#      EIP7928_FORK_EPOCH: "18446744073709551615"
+#      # No real deposit contract is needed for this local network.
+#      DEPOSIT_CONTRACT_ADDRESS: "0x0000000000000000000000000000000000000000"
+#      DEPOSIT_CONTRACT_BLOCK: "0"
+    volumes:
+      - ./data:/data
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        echo "=========================================="
+        echo "Generating local Ethereum testnet"
+        echo "=========================================="
+        echo "Preset:     $${PRESET_BASE}"
+        echo "Chain ID:   $${CHAIN_ID}"
+        echo "Validators: $${NUMBER_OF_VALIDATORS}"
+        echo ""
+        eth2-val-tools keystores \
+          --insecure \
+          --out-loc=/data/validator-keys \
+          --source-min=0 \
+          --source-max=$${NUMBER_OF_VALIDATORS} \
+          --source-mnemonic="$${EL_AND_CL_MNEMONIC}"
+        
+        echo -n "9d7736c78063c1bbd2e33d5e19dd24347becd63f5e1de5be0c28364aae8f6d35" > /data/bootnode-key
+
+        export GENESIS_TIMESTAMP=$$(date -u +%s)
+        /work/entrypoint.sh all
+        
+        
+  # ============================================================
+  # 1. EXECUTION LAYER
+  # ============================================================
+  el-node:
+    image: ghcr.io/paradigmxyz/reth:v2.4.1
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+    ports:
+      - "30303:30303/tcp"
+      - "30303:30303/udp"
+      - "8545:8545"
+      - "8546:8546"
+    volumes:
+      - ./data/jwt/jwtsecret:/jwtsecret:ro
+      - ./data/metadata/genesis.json:/genesis.json:ro
+      - reth-node-data:/root/.local/share/reth
+    command:
+      - node
+      - --p2p-secret-key-hex
+      - b9880e02bd0c8c94806536ea1371b7f4b2139c78b4be97de168593d76e5d8e58
+      - --chain
+      - /genesis.json
+      # P2P
+      - --port
+      - "30303"
+      - --http
+      - --http.addr
+      - 0.0.0.0
+      - --http.port
+      - "8545"
+      - --http.api
+      - eth,net,web3,debug,trace
+      - --http.corsdomain
+      - "*"
+      - --ws
+      - --ws.addr
+      - 0.0.0.0
+      - --ws.port
+      - "8546"
+      - --ws.api
+      - eth,net,web3,debug,trace
+      - --authrpc.addr
+      - 0.0.0.0
+      - --authrpc.port
+      - "8551"
+      - --authrpc.jwtsecret
+      - /jwtsecret
+      - --metrics
+      - 0.0.0.0:9001
+  # ============================================================
+  # 2. CONSENSUS LAYER
+  # ============================================================
+  cl-node:
+    image: sigp/lighthouse:v8.2.0
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+      el-node:
+        condition: service_started
+    ports:
+      - "9000:9000/tcp"
+      - "9000:9000/udp"
+      - "5052:5052"
+    volumes:
+      - ./data/jwt/jwtsecret:/jwtsecret:ro
+      - ./data/metadata:/testnet-dir:ro
+      - lighthouse-node-data:/root/.lighthouse
+      - ./data/bootnode-key:/root/.lighthouse/beacon/network/key
+    command:
+      - lighthouse
+      - beacon_node
+      - --datadir
+      - /root/.lighthouse
+      - --testnet-dir
+      - /testnet-dir
+      - --execution-endpoint
+      - http://el-node:8551
+      - --execution-jwt
+      - /jwtsecret
+      - --http
+      - --http-address
+      - 0.0.0.0
+      - --http-port
+      - "5052"
+      - --enr-address
+      - cl-node
+      - --enr-udp-port
+      - "9000"
+      - --enr-tcp-port
+      - "9000"
+      - --disable-packet-filter
+      - --allow-insecure-genesis-sync
+      - --enable-private-discovery
+      - --disable-peer-scoring
+      - --ignore-ws-check
+      - --metrics
+  # ============================================================
+  # 3. VALIDATOR CLIENT
+  # ============================================================
+  validator:
+    image: sigp/lighthouse:v8.2.0
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+      cl-node:
+        condition: service_started
+    volumes:
+      - ./data/metadata:/testnet-dir:ro
+      - ./data/validator-keys:/validator-keys
+#      - lighthouse-validator-data:/root/.lighthouse
+    command:
+      - lighthouse
+      - validator_client
+#      - --datadir
+#      - /root/.lighthouse
+      - --testnet-dir
+      - /testnet-dir
+      - --validators-dir
+      - /validator-keys/keys
+      - --secrets-dir
+      - /validator-keys/secrets
+      - --beacon-nodes
+      - http://cl-node:5052
+      - --init-slashing-protection
+      - --suggested-fee-recipient
+      - "0x6a04aed32963ced306611af0536c4b953d5a4fc4"
+  # ============================================================
+  # 4. ARCHIVE EXECUTION NODE
+  # ============================================================
+  el-archive:
+    image: ghcr.io/paradigmxyz/reth:v2.4.1
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+      el-node:
+        condition: service_started
+    ports:
+      - "8547:8545"
+    volumes:
+      - ./data/jwt/jwtsecret:/jwtsecret:ro
+      - ./data/metadata/genesis.json:/genesis.json:ro
+      - reth-archive-data:/root/.local/share/reth
+    command:
+      - node
+      - --chain
+      - /genesis.json
+      - --bootnodes
+      - enode://5bcbe80d40a17d1a3eef1b0c432657bdd4f8a191130786c81c8beeca53a87eed7af9ee7e3299d417f084c7a0826275ed150b7c02c435c61dc9282d38269be155@el-node:30303
+      - --http
+      - --http.addr
+      - 0.0.0.0
+      - --http.port
+      - "8545"
+      - --http.api
+      - eth,net,web3,debug,trace
+      - --http.corsdomain
+      - "*"
+      - --authrpc.addr
+      - 0.0.0.0
+      - --authrpc.port
+      - "8551"
+      - --authrpc.jwtsecret
+      - /jwtsecret
+      - --metrics
+      - 0.0.0.0:9001
+  # ============================================================
+  # 5. ARCHIVE CONSENSUS NODE
+  # ============================================================
+  cl-archive:
+    image: sigp/lighthouse:v8.2.0
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+      el-archive:
+        condition: service_started
+      cl-node:
+        condition: service_started
+    volumes:
+      - ./data/jwt/jwtsecret:/jwtsecret:ro
+      - ./data/metadata:/testnet-dir:ro
+      - lighthouse-archive-data:/root/.lighthouse
+    command:
+      - lighthouse
+      - beacon_node
+      - --datadir
+      - /root/.lighthouse
+      - --testnet-dir
+      - /testnet-dir
+      - --execution-endpoint
+      - http://el-archive:8551
+      - --execution-jwt
+      - /jwtsecret
+      - --http
+      - --http-address
+      - 0.0.0.0
+      - --http-port
+      - "5053"
+      - --allow-insecure-genesis-sync
+      - --ignore-ws-check
+      - --disable-packet-filter
+      - --enable-private-discovery
+      - --disable-peer-scoring
+      - --libp2p-addresses
+      - /dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh
+      # Metrics
+      - --metrics
+volumes:
+  reth-node-data:
+  reth-archive-data:
+  lighthouse-node-data:
+  lighthouse-validator-data:
+  lighthouse-archive-data:
