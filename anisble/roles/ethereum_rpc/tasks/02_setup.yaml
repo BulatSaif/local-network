@@ -1,4 +1,3 @@
-
 - name: Create docker network
   community.docker.docker_network:
     name: "{{ ethereum_rpc_docker_network_name }}"

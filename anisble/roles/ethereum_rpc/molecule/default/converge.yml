@@ -2,13 +2,7 @@
 - name: Converge
   hosts: all
   tasks:
-#    - name: Print all variables visible to this host
-#      ansible.builtin.debug:
-#        msg: "path {{ playbook_dir }}/../../../../../docker-compose.yml"
-#       # var: vars
-
-
-    - name: "Include ethereum_rpc"
+    - name: "Include ethereum_rpc" # noqa: fqcn-builtins
       include_role:
         name: "ethereum_rpc"
       vars:
@@ -37,4 +31,3 @@
           - "--testnet-dir=/testnet-dir"
           - "--libp2p-addresses"
           - "/dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh"
-
