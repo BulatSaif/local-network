@@ -35,27 +35,25 @@ It deploys a multi-node architecture using Reth for the execution layer and Ligh
 
 The services are:
 
-### 1. Network Initialization (`init-network`)
+#### 1. Network Initialization (`init-network`)
 
 Generates the genesis state and cryptographic keys for the testnet.
 
-### 2. Primary Node Pair (Active Chain)
+#### 2. Primary Node Pair (Active Chain)
 
 * `el-node` (Execution Layer): Runs the Reth execution client.
 * `cl-node` (Consensus Layer): Runs the Lighthouse beacon node.
 
-### 3. Block Production (`validator`)
+#### 3. Block Production (`validator`)
 
 Acts as the network's validator and block proposer.
 
-### 4. Archive Node Pair (RPC)
+#### 4. Archive Node Pair (RPC)
 
 * `el-archive`: A second Reth node that synchronizes historical execution data from `el-node`.
 * `cl-archive`: A second Lighthouse beacon node configured to synchronize consensus data from `cl-node`.
 
-# Part 2: Archive Node Configuration
-
-There are many ways to deploy a production archive/RPC node.
+# Part 2: Production Archive Node Configuration
 
 Although Kubernetes is probably the best choice from a scalability and management perspective, archive/RPC nodes are often deployed directly on bare metal or EC2 instances with local NVMe storage for several reasons:
 
@@ -66,7 +64,7 @@ Although Kubernetes is probably the best choice from a scalability and managemen
 
 **Summary:** Running archive nodes on Kubernetes is entirely possible, but it is often preferable to use a dedicated bare-metal Kubernetes cluster if Kubernetes is required.
 
-## Ansible
+### Ansible
 To deploy directly on bare metal without Kubernetes, Ansible can be used.
 
 The Ansible role is located in `ansible/roles/ethereum_rpc`.
@@ -83,29 +81,20 @@ Example usage:
     - role: ethereum_rpc
 ```
 
-## Deployed node compliance with the requirements
+### Deployed node compliance with the requirements
 
-### Full historical state enabled / No pruning
-
-In Reth, the base command `reth node` starts the client in archive mode by default.
-
+* **Full historical state enabled / No pruning:** In Reth, the base command `reth node` starts the client in archive mode by default.
 Unlike other execution clients (such as Geth), Reth only enables pruning when explicit pruning flags (for example `--full`, `--minimal`, or `--prune`) are provided. By omitting these flags, pruning remains disabled and the full historical state is preserved.
 
-### JSON-RPC enabled
-
-The `--http` and `--ws` flags enable the HTTP and WebSocket JSON-RPC servers.
-
+* **JSON-RPC enabled:**  The `--http` and `--ws` flags enable the HTTP and WebSocket JSON-RPC servers.
 The `--http.api` and `--ws.api` flags expose the required RPC namespaces.
 
-### Indexed for historical queries
-
-Reth automatically builds the indices required for historical account, storage, and transaction lookups as part of its normal pipeline.
-
+* **Indexed for historical queries:** Reth automatically builds the indices required for historical account, storage, and transaction lookups as part of its normal pipeline.
 As long as pruning is disabled, these indices remain intact, allowing efficient historical queries over the complete blockchain history.
 
-## Molecule
+### Molecule
 
-The Molecule test validates the Ansible role against a real local Ethereum network.
+The [Molecule test](https://github.com/BulatSaif/local-network/actions/runs/30528678454/job/90825540729#step:7:1) validates the Ansible role against a real local Ethereum network.
 
 The Docker Compose environment from **Part 1** is used as the local Ethereum testnet. The `ethereum_rpc` Ansible role is then deployed to the same host and connected to the same Docker network, allowing the archive/RPC node to synchronize with the local testnet.
-
+<img width="600" height="340" alt="image" src="https://github.com/user-attachments/assets/60cd953e-2adf-4412-b640-ca91b65b81f8" />
