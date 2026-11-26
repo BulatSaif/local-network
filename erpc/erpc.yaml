@@ -1,0 +1,185 @@
+# eRPC: JSON-RPC load balancer in front of the two archive execution nodes.
+# Endpoint: http://localhost:4000/main/evm/12345
+# Every request needs an API key (see auth below), sent as the
+# X-ERPC-Secret-Token header or the ?secret= query parameter.
+logLevel: info
+
+server:
+  httpHostV4: 0.0.0.0
+  httpPortV4: 4000
+  maxTimeout: 60s
+  # Return only the error code and message; don't expose internal details
+  # (upstream ids, node URLs, causes) to clients.
+  includeErrorDetails: false
+
+metrics:
+  enabled: true
+  hostV4: 0.0.0.0
+  port: 4001
+
+database:
+  evmJsonRpcCache:
+    connectors:
+      - id: memory-cache
+        driver: memory
+        # Bound the cache: one opcode-level trace can be ~70 MB.
+        memory:
+          maxItems: 10000
+          maxTotalSize: 1GB
+    policies:
+      # Only finalized data is cached: it can never change, so a cache hit is
+      # always correct. Unfinalized/realtime requests always go to a node.
+      - network: "*"
+        method: "*"
+        finality: finalized
+        empty: ignore
+        connector: memory-cache
+        ttl: 0
+
+# Request budgets, attached to API keys below. A budget is shared by all
+# clients using the key. Requests over the limit get "rate-limit exceeded".
+rateLimiters:
+  budgets:
+    - id: public
+      rules:
+        - method: "*"
+          maxCount: 100
+          period: 1s
+        - method: "eth_getLogs"
+          maxCount: 10
+          period: 1s
+        - method: "eth_call|eth_estimateGas"
+          maxCount: 30
+          period: 1s
+    # Trusted key: light methods unlimited, heavy methods capped.
+    - id: trusted
+      rules:
+        - method: "debug_*|trace_*"
+          maxCount: 50
+          period: 1s
+        - method: "eth_getLogs"
+          maxCount: 100
+          period: 1s
+
+projects:
+  - id: main
+    # API keys come from the environment (.env, see README). If a key is
+    # unset, eRPC refuses to start, so it can't run without auth by accident.
+    # Each key has a method allowlist (ignoreMethods "*" + allowMethods). It
+    # also applies to every call inside a batch. Methods not listed (admin_*,
+    # txpool_*, personal_*, ...) are rejected with "unauthorized".
+    # Note: ignoreMethods on an upstream only steers routing; it doesn't
+    # block a method. The allowlist has to be set here, per key.
+    # CORS is not configured, so browsers can't call eRPC from other origins.
+    auth:
+      strategies:
+        - type: secret
+          secret:
+            value: "${ERPC_PUBLIC_KEY}"
+          rateLimitBudget: public
+          ignoreMethods: ["*"]
+          allowMethods:
+            - "eth_*"
+            - "net_version"
+            - "net_listening"
+            - "web3_clientVersion"
+        # Trusted clients (internal services, benchmarks) also get tracing.
+        - type: secret
+          secret:
+            value: "${ERPC_TRUSTED_KEY}"
+          rateLimitBudget: trusted
+          ignoreMethods: ["*"]
+          allowMethods:
+            - "eth_*"
+            - "net_version"
+            - "net_listening"
+            - "web3_clientVersion"
+            - "debug_trace*"
+            - "trace_*"
+
+    upstreamDefaults:
+      evm:
+        # Poll eth_blockNumber / eth_syncing on every node to track head lag.
+        statePollerInterval: 2s
+      failsafe:
+        timeout:
+          duration: 30s
+        retry:
+          maxAttempts: 2
+          delay: 200ms
+
+    networks:
+      - architecture: evm
+        evm:
+          chainId: 12345
+          # eth_getLogs limits: one request can't scan the whole chain.
+          getLogsMaxAllowedRange: 10000
+          getLogsMaxAllowedAddresses: 10
+          getLogsMaxAllowedTopics: 4
+        # Failsafe policies are matched per method; the first match wins.
+        failsafe:
+          # Traces and heavy debug calls can take seconds by design. Hedging
+          # them would start the same expensive work on the second node, so
+          # they only get a longer timeout and a retry on error.
+          - matchMethod: "debug_*|trace_*"
+            timeout:
+              duration: 120s
+            retry:
+              maxAttempts: 2
+              delay: 100ms
+          - matchMethod: "*"
+            timeout:
+              duration: 60s
+            # Retry on the other archive node if one fails or returns an error.
+            retry:
+              maxAttempts: 3
+              delay: 100ms
+            # If a node is slow, also send the request to the other node and
+            # return whichever answers first.
+            hedge:
+              delay: 2000ms
+              maxCount: 1
+        # Load balancing. eRPC's default policy sends all traffic to the
+        # fastest node and keeps the other as fallback. This keeps the default
+        # health checks (errors, latency, head lag) and then:
+        #  * heavy methods go to Reth first, Geth is the fallback. Measured on
+        #    this network, Reth is ~8x faster on eth_getLogs, ~4x on receipts
+        #    and opcode traces, ~2.5x on eth_call;
+        #  * all other methods rotate the primary every 5s, so both nodes
+        #    share the traffic (they perform about the same on them).
+        # evalPerMethod: the policy is evaluated per method, per tick.
+        selectionPolicy:
+          evalInterval: 5s
+          evalPerMethod: true
+          evalFunc: |
+            (upstreams, ctx) => {
+              const healthy = upstreams
+                .removeCordoned()
+                .excludeIf(all(samplesAbove(10), errorRateAbove(0.7)))
+                .excludeIf(latencyAbove(10_000))
+                // Drop nodes lagging the chain tip by >= 16 blocks or >= 30s.
+                .excludeIf(any(blockNumberLagAbove(16), blockSecondsLagAbove(30)), { probe: false })
+                .whenEmpty(() => upstreams);
+              const heavy = methodMatches([
+                'eth_getLogs', 'eth_getBlockReceipts', 'eth_call', 'eth_estimateGas',
+                'debug_*', 'trace_*',
+              ]);
+              return heavy
+                ? healthy.sortBy(u => (u.id === 'reth-archive' ? 0 : 1))
+                : healthy.rotateBy(Math.floor(ctx.now / 5000));
+            }
+
+    upstreams:
+      - id: reth-archive
+        endpoint: http://el-archive:8545
+        evm:
+          chainId: 12345
+
+      - id: geth-archive
+        endpoint: http://el-geth-archive:8545
+        evm:
+          chainId: 12345
+        # Geth has no Parity-style trace_* API (it uses debug_trace* instead),
+        # so trace_* calls are only routed to Reth.
+        ignoreMethods:
+          - "trace_*"

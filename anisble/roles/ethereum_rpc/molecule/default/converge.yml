@@ -21,6 +21,8 @@
           - "--bootnodes"
           - "enode://5bcbe80d40a17d1a3eef1b0c432657bdd4f8a191130786c81c8beeca53a87eed7af9ee7e3299d417f084c7a0826275ed150b7c02c435c61dc9282d38269be155@el-node:30303"
         ethereum_rpc_cl_ports_http_beacon: 5053
+        # 5054 is taken by cl-teku-archive's Beacon API in docker-compose.yml
+        ethereum_rpc_cl_ports_metrics: 5055
         ethereum_rpc_cl_ports_p2p_tcp: 9002
         ethereum_rpc_cl_ports_p2p_udp: 9002
         lighthouse_container_volumes:
@@ -29,5 +31,12 @@
           - "/opt/testnet/data/metadata:/testnet-dir"
         ethereum_rpc_cl_command_extra_args:
           - "--testnet-dir=/testnet-dir"
+          # Peer with cl-node and cl-archive. The network is already past
+          # genesis when the role is deployed (prepare waits for finality), so
+          # this node syncs from genesis and needs a peer that serves its
+          # custody data columns (PeerDAS) from slot 0. cl-node only serves
+          # them from slot 8 (its validators raised its custody); cl-archive
+          # is a supernode and serves all columns from genesis.
           - "--libp2p-addresses"
-          - "/dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh"
+          - "/dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh,\
+            /dns/cl-archive/tcp/9000/p2p/16Uiu2HAmDmBy7fYnnGdhZWyeSwDVaHZdporBNjU4ijaXGjjs3CHt"

@@ -19,6 +19,22 @@
         src: "{{ playbook_dir }}/../../../../../docker-compose.yml"
         dest: "/opt/testnet/docker-compose.yml"
         mode: '0644'
+
+    - name: Copy eRPC config
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../../../erpc/"
+        dest: "/opt/testnet/erpc/"
+        mode: '0644'
+
+    - name: Generate eRPC API keys (.env)
+      ansible.builtin.copy:
+        dest: "/opt/testnet/.env"
+        content: |
+          ERPC_PUBLIC_KEY={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['hexdigits']) }}
+          ERPC_TRUSTED_KEY={{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['hexdigits']) }}
+        mode: '0600'
+        force: false
+
     - name: Start local network
       community.docker.docker_compose_v2:
         project_src: "/opt/testnet"

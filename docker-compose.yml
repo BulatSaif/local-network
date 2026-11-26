@@ -204,6 +204,21 @@ services:
       - /jwtsecret
       - --metrics
       - 0.0.0.0:9001
+    # Healthy once the node serves a finalized block (see erpc depends_on).
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          b='{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}'
+          exec 3<>/dev/tcp/127.0.0.1/8545
+          printf 'POST / HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' "$${#b}" "$$b" >&3
+          grep -q '"hash"' <&3
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 15m
   # ============================================================
   # 5. ARCHIVE CONSENSUS NODE
   # ============================================================
@@ -220,6 +235,16 @@ services:
       - ./data/jwt/jwtsecret:/jwtsecret:ro
       - ./data/metadata:/testnet-dir:ro
       - lighthouse-archive-data:/root/.lighthouse
+    # Fixed p2p key so other nodes can use a stable peer ID as a static peer:
+    # 16Uiu2HAmDmBy7fYnnGdhZWyeSwDVaHZdporBNjU4ijaXGjjs3CHt (see cl-teku-archive)
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /root/.lighthouse/beacon/network
+        printf '%s' 668bdc9a8415351fb30643f586b5945900069062fa9d922075910dbe00bef54e > /root/.lighthouse/beacon/network/key
+        exec "$$@"
+      - sh
     command:
       - lighthouse
       - beacon_node
@@ -243,9 +268,155 @@ services:
       - --disable-peer-scoring
       - --libp2p-addresses
       - /dns/cl-node/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh
+      # Keep all data columns (PeerDAS) from genesis, as an archive node
+      # should. A node that joins later and syncs from genesis needs a peer
+      # that serves its custody columns from slot 0; cl-node only serves them
+      # from the epoch its validators raised its custody.
+      - --supernode
       - --metrics
+  # ============================================================
+  # 6. ARCHIVE EXECUTION NODE #2 (Geth - client diversity)
+  # ============================================================
+  el-geth-archive:
+    image: ethereum/client-go:v1.16.7
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+      el-node:
+        condition: service_started
+    ports:
+      - "8548:8545"
+    volumes:
+      - ./data/jwt/jwtsecret:/jwtsecret:ro
+      - ./data/metadata/genesis.json:/genesis.json:ro
+      - geth-archive-data:/data
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        if [ ! -d /data/geth/chaindata ]; then
+          geth init --datadir /data --state.scheme hash /genesis.json
+        fi
+        # Geth only accepts IP addresses in enode URLs, so resolve el-node first.
+        EL_NODE_IP=$$(getent hosts el-node | awk '{print $$1}')
+        exec geth \
+          --datadir /data \
+          --networkid 12345 \
+          --syncmode full \
+          --gcmode archive \
+          --state.scheme hash \
+          --port 30303 \
+          --bootnodes enode://5bcbe80d40a17d1a3eef1b0c432657bdd4f8a191130786c81c8beeca53a87eed7af9ee7e3299d417f084c7a0826275ed150b7c02c435c61dc9282d38269be155@$${EL_NODE_IP}:30303 \
+          --http --http.addr 0.0.0.0 --http.port 8545 \
+          --http.api eth,net,web3,debug,txpool \
+          --http.corsdomain "*" --http.vhosts "*" \
+          --ws --ws.addr 0.0.0.0 --ws.port 8546 \
+          --ws.api eth,net,web3,debug,txpool --ws.origins "*" \
+          --authrpc.addr 0.0.0.0 --authrpc.port 8551 \
+          --authrpc.vhosts "*" --authrpc.jwtsecret /jwtsecret \
+          --metrics --metrics.addr 0.0.0.0 --metrics.port 6060
+    # Healthy once the node serves a finalized block (see erpc depends_on).
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO- --header 'Content-Type: application/json'
+          --post-data '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["finalized",false]}'
+          http://127.0.0.1:8545 | grep -q '"hash"'
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 15m
+  # ============================================================
+  # 7. ARCHIVE CONSENSUS NODE #2 (Teku - client diversity)
+  # ============================================================
+  cl-teku-archive:
+    image: consensys/teku:25.11.1
+    user: "0:0"
+    depends_on:
+      init-network:
+        condition: service_completed_successfully
+      el-geth-archive:
+        condition: service_started
+      cl-node:
+        condition: service_started
+      cl-archive:
+        condition: service_started
+    ports:
+      - "5054:5051"
+    volumes:
+      - ./data/jwt/jwtsecret:/jwtsecret:ro
+      - ./data/metadata:/testnet-dir:ro
+      - teku-archive-data:/data
+    # The generated config.yaml omits constants Teku requires; add them
+    # (minimal-preset values) to a copy before starting.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cp /testnet-dir/config.yaml /data/config.yaml
+        grep -q '^ATTESTATION_SUBNET_PREFIX_BITS:' /data/config.yaml || echo 'ATTESTATION_SUBNET_PREFIX_BITS: 6' >> /data/config.yaml
+        grep -q '^MIN_EPOCHS_FOR_BLOCK_REQUESTS:' /data/config.yaml || echo 'MIN_EPOCHS_FOR_BLOCK_REQUESTS: 272' >> /data/config.yaml
+        grep -q '^MAX_REQUEST_BLOB_SIDECARS:' /data/config.yaml || echo 'MAX_REQUEST_BLOB_SIDECARS: 768' >> /data/config.yaml
+        # Teku does not dial /dns static peers reliably; resolve peers to IPs.
+        CL_NODE_IP=$$(getent hosts cl-node | awk '{print $$1}')
+        CL_ARCHIVE_IP=$$(getent hosts cl-archive | awk '{print $$1}')
+        exec /opt/teku/bin/teku "$$@" \
+          --p2p-static-peers=/ip4/$${CL_NODE_IP}/tcp/9000/p2p/16Uiu2HAmVW6e1RB6zkNhCh2tvjm3Lpm25JXPm7bnK86rMjCbcaMh,/ip4/$${CL_ARCHIVE_IP}/tcp/9000/p2p/16Uiu2HAmDmBy7fYnnGdhZWyeSwDVaHZdporBNjU4ijaXGjjs3CHt
+      - teku
+    command:
+      - --network=/data/config.yaml
+      - --initial-state=/testnet-dir/genesis.ssz
+      - --data-path=/data
+      - --data-storage-mode=archive
+      - --ee-endpoint=http://el-geth-archive:8551
+      - --ee-jwt-secret-file=/jwtsecret
+      - --rest-api-enabled=true
+      - --rest-api-interface=0.0.0.0
+      - --rest-api-port=5051
+      - --rest-api-host-allowlist=*
+      - --p2p-port=9000
+      - --p2p-subscribe-all-custody-subnets-enabled=true
+      - --ignore-weak-subjectivity-period-enabled=true
+      - --metrics-enabled=true
+      - --metrics-interface=0.0.0.0
+      - --metrics-host-allowlist=*
+  # ============================================================
+  # 8. RPC LOAD BALANCER (eRPC) in front of both archive nodes
+  # ============================================================
+  # JSON-RPC: http://localhost:4000/main/evm/12345
+  # Metrics:  http://localhost:4001/metrics
+  erpc:
+    image: ghcr.io/erpc/erpc:0.5.0
+    # Start only when both archive nodes are healthy, i.e. serve a finalized
+    # block. eRPC polls each node for its finalized block and gives up for
+    # good after 10 failures; on a fresh chain (no finality yet) that disabled
+    # the finalized-data cache until eRPC was restarted.
+    depends_on:
+      el-archive:
+        condition: service_healthy
+      el-geth-archive:
+        condition: service_healthy
+    # Local access only. Metrics (4001) have no auth.
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:4001:4001"
+    # API keys, read from .env (see README). eRPC refuses to start without them.
+    environment:
+      ERPC_PUBLIC_KEY: ${ERPC_PUBLIC_KEY:-}
+      ERPC_TRUSTED_KEY: ${ERPC_TRUSTED_KEY:-}
+    volumes:
+      - ./erpc/erpc.yaml:/erpc.yaml:ro
+    command:
+      - /erpc-server
+      - --config
+      - /erpc.yaml
 volumes:
   reth-node-data:
   reth-archive-data:
   lighthouse-node-data:
   lighthouse-archive-data:
+  geth-archive-data:
+  teku-archive-data:
