@@ -113,10 +113,11 @@ Every request needs an API key, in the `X-ERPC-Secret-Token` header or the `?sec
 **Configuration notes:**
 
 * **Load balancing:** eRPC's default policy sends all traffic to the fastest node and keeps the other as a fallback. The config keeps the default health and lag exclusions, then routes per method:
-  * **Heavy methods** (`eth_getLogs`, `eth_getBlockReceipts`, `eth_call`, `eth_estimateGas`, `debug_*`, `trace_*`) go to Reth first, with Geth as the fallback. On this network Reth is ~8× faster on `eth_getLogs`, ~4× on receipts and opcode-level traces, and ~2.5× on `eth_call` (see benchmark below).
+  * **Heavy methods** (`eth_getLogs`, `eth_getBlockReceipts`, `eth_call`, `eth_estimateGas`, `debug_*`, `trace_*`) go to Reth first, with Geth as the fallback. On this network Reth is ~8× faster on `eth_getLogs`, ~4× on receipts, and ~3.5× on opcode-level traces and `eth_call` (see benchmark below).
   * **All other methods** rotate the primary node every 5 seconds, so both nodes share the traffic. Rotation is per 5s tick, not per request.
 * **Hedging:** a request that takes more than 2s is also sent to the other node. `debug_*` and `trace_*` are excluded, because a slow trace is slow by design and hedging it would run the same expensive work on both nodes.
 * **`trace_*` goes to Reth only:** Geth has no Parity-style `trace_*` API (it provides `debug_trace*` instead), so `trace_*` is excluded on the Geth upstream. If Reth is down, `trace_*` calls fail.
+* **Compression:** eRPC asks the nodes for uncompressed responses (`Accept-Encoding: identity`). By default its HTTP client requests gzip, and Reth's compression made eRPC 3–4.5× slower than a direct call on large responses (see benchmark below).
 * **Caching:** only finalized data is cached (in memory); requests for recent blocks always reach a node.
 * **Startup:** `erpc` starts only when both archive nodes are healthy, meaning they serve a finalized block. On a fresh chain this takes about 4 minutes. eRPC polls each node for its finalized block and stops polling after 10 failures; when it started before the chain had finality, it never learned the finalized block and the cache stayed disabled until eRPC was restarted.
 * **Empty results:** eRPC treats some empty results (e.g. `eth_getBlockReceipts` for a block without transactions) as possibly missing data and keeps trying for ~2s before returning `[]`.
@@ -169,7 +170,7 @@ The node ports (8545–8548, 5052, 5054) are still published on all interfaces f
 ```shell
 scripts/gen-erpc-keys.sh   # once: eRPC API keys in .env (the scripts below use ERPC_TRUSTED_KEY)
 scripts/compare-nodes.sh   # all EL nodes: same block hash + stateRoot for every block; all CL nodes: same head
-scripts/load.sh            # deploy scripts/load/Load.sol, send 40 heavy txs; prints the contract address
+scripts/load.sh            # deploy scripts/load/Load.sol, send 40 heavy txs; prints the bench.py command below
 scripts/bench.py all --contract <address> --block <hex block with load txs>
 ```
 
@@ -179,19 +180,31 @@ scripts/bench.py all --contract <address> --block <hex block with load txs>
 
 | Query | Reth | eRPC→Reth | Geth | eRPC→Geth |
 |---|---|---|---|---|
-| `eth_blockNumber` | 0.25 | 0.79 | 0.42 | 0.77 |
-| `eth_getBlockByNumber` | 0.41 | 1.57 | 0.59 | 1.68 |
-| `eth_getBlockReceipts` (1.2 MB) | 6.9 | 19.9 | 28.5 | 39.9 |
-| `eth_getLogs`, 8,800 logs (4.5 MB) | 22 | 64 | 186 | 231 |
-| `eth_call`, 15.6M gas of computation | 13.9 | 15.4 | 35.7 | 44.1 |
-| `debug_traceBlock` callTracer | 19.8 | 18.2 | 22.5 | 22.6 |
-| `debug_traceBlock` prestateTracer | 23.9 | 27.1 | 51.0 | 53.0 |
-| `debug_traceBlock` opcode-level (62–69 MB) | 549 | 2,206 | 2,229 | 3,306 |
-| `trace_block` | 14.3 | 18.3 | – | – |
+| `eth_blockNumber` | 0.25 | 0.63 | 0.43 | 0.69 |
+| `eth_getBlockByNumber` | 0.30 | 1.20 | 0.37 | 1.27 |
+| `eth_getBlockReceipts` (1.2 MB) | 4.9 | 9.5 | 19.0 | 24.1 |
+| `eth_getLogs`, 8,800 logs (4.5 MB) | 17 | 31 | 138 | 164 |
+| `eth_call`, 15.6M gas of computation | 9.1 | 14.7 | 32.4 | 32.0 |
+| `debug_traceBlock` callTracer | 12.9 | 11.6 | 17.6 | 17.5 |
+| `debug_traceBlock` prestateTracer | 13.3 | 14.3 | 35.0 | 35.9 |
+| `debug_traceBlock` opcode-level (62–69 MB) | 481 | 881 | 1,698 | 1,850 |
+| `trace_block` | 11.6 | 12.7 | – | – |
 
-* eRPC parses and re-encodes every response, so its overhead grows with response size: ~0.5–1.5 ms on small calls, 10–40 ms on MB-sized responses, 1–1.7 s on a 60–70 MB trace. For very large traces, calling a node directly is faster.
+* **eRPC overhead:** ~0.4–0.9 ms on small calls; on large responses eRPC→Reth takes ~1.3–1.9× the direct time (it reads and processes every response). The opcode-level trace varied between 1.3× and 1.8× across runs.
+* **Compression fix:** eRPC's HTTP client asks the nodes for gzip by default, and Reth then compresses every response (a 69 MB trace took 1.3 s instead of 0.4 s with plain curl). The config now sends `Accept-Encoding: identity` to the nodes. eRPC→Reth before and after the fix, measured side by side (interleaved requests, median):
+
+  | Query | Direct Reth | eRPC before | eRPC after |
+  |---|---|---|---|
+  | `eth_blockNumber` | 0.35 ms | 0.65 ms (1.8×) | 0.63 ms (1.8×) |
+  | `eth_getBlockByNumber` (2.5 KB) | 0.39 ms | 1.44 ms (3.7×) | 1.23 ms (3.1×) |
+  | `eth_getBlockReceipts` (1.2 MB) | 5.0 ms | 14.5 ms (2.9×) | 9.4 ms (1.9×) |
+  | `eth_getLogs` (4.5 MB) | 16.8 ms | 55.2 ms (3.3×) | 31.4 ms (1.9×) |
+  | `debug_traceBlock` opcode-level (69 MB) | 449 ms | 2,035 ms (4.5×) | 704 ms (1.6×) |
+
+  Geth's compression is cheap (+9% on `eth_getLogs`), so Geth gained little.
+* Tested and ruled out as causes of the overhead: the finalized-data cache (writes on a miss) and eRPC's integrity checks; disabling either made no measurable difference.
 * A cache hit on finalized data removes most of that cost: the 4.5 MB `eth_getLogs` took 19 ms and the 69 MB trace 514 ms.
-* Throughput with 32 concurrent clients: ~3,150 req/s direct vs ~2,400 req/s through eRPC (`eth_blockNumber`; limited partly by the Python client).
+* Throughput with 32 concurrent clients: ~3,550 req/s direct vs ~2,600–2,850 req/s through eRPC (`eth_blockNumber`; limited partly by the Python client).
 * Reth adds a `blockTimestamp` field to transactions; Geth does not. Responses through eRPC can therefore differ slightly depending on which node served them.
 
 # Part 2: Production Archive Node Configuration

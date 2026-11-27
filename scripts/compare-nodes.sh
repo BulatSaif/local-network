@@ -26,7 +26,7 @@ rpc() { curl -s -m10 "$1" -H 'Content-Type: application/json' -H "X-ERPC-Secret-
 # container, which ships curl.
 beacon() {
   if [ "$1" = cl-archive ]; then
-    docker compose exec -T cl-teku-archive curl -s -m10 "http://cl-archive:5053$2"
+    docker-compose exec -T cl-teku-archive curl -s -m10 "http://cl-archive:5053$2"
   else
     local port; [ "$1" = cl-node ] && port=5052 || port=5054
     curl -s -m10 "http://localhost:$port$2"
